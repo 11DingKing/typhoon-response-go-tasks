@@ -70,6 +70,58 @@ func TestOutboxDeliveryAndRetry(t *testing.T) {
 	}
 }
 
+func TestOutboxBatchFailureStaysPendingForRetry(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "batch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 8, 22, 0, 0, 0, 0, time.UTC)
+	for _, id := range []string{"m1", "m2"} {
+		if err := store.WithTx(ctx, func(tx *sqlite.Tx) error {
+			return tx.Enqueue(ctx, sqlite.OutboxRecord{ID: id, TenantID: "tenant", Topic: "alert", AggregateID: id, Payload: `{"id":"` + id + `"}`, AvailableAt: now, CreatedAt: now})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clk := clock.NewFake(now)
+	sender := &fakeSender{fail: true}
+	worker, err := NewOutbox(store, clk, sender, "w1", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := worker.RunOnce(ctx); count != 0 || err == nil {
+		t.Fatalf("failed batch: %d %v", count, err)
+	}
+	for _, id := range []string{"m1", "m2"} {
+		item, err := store.Outbox(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.Status == "delivered" {
+			t.Fatalf("%s prematurely acknowledged: %s", id, item.Status)
+		}
+		if item.Attempts != 1 {
+			t.Fatalf("%s attempts: %d", id, item.Attempts)
+		}
+	}
+	clk.Advance(2 * time.Second)
+	sender.fail = false
+	if count, err := worker.RunOnce(ctx); count != 2 || err != nil {
+		t.Fatalf("redelivery: %d %v", count, err)
+	}
+	for _, id := range []string{"m1", "m2"} {
+		item, err := store.Outbox(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if item.Status != "delivered" {
+			t.Fatalf("%s status: %s", id, item.Status)
+		}
+	}
+}
+
 func TestOutboxHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

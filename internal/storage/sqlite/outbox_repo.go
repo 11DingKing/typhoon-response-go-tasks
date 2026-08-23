@@ -130,11 +130,3 @@ func (s *Store) Outbox(ctx context.Context, id string) (OutboxRecord, error) {
 	return item, err
 }
 
-func (s *Store) AcknowledgeLeasedBatch(ctx context.Context, owner string, items []OutboxRecord, now time.Time) error {
-	for _, item := range items {
-		if err := s.CompleteOutbox(ctx, owner, item.ID, now); err != nil {
-			return fmt.Errorf("acknowledge %s: %w", item.ID, err)
-		}
-	}
-	return nil
-}

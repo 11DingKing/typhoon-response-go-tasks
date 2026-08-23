@@ -46,12 +46,6 @@ func (w *Outbox) RunOnce(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	eagerAcknowledged := len(items) > 1
-	if eagerAcknowledged {
-		if err := w.store.AcknowledgeLeasedBatch(ctx, w.owner, items, w.clock.Now()); err != nil {
-			return 0, err
-		}
-	}
 	processed := 0
 	var joined error
 	for _, item := range items {
@@ -60,11 +54,9 @@ func (w *Outbox) RunOnce(ctx context.Context) (int, error) {
 		}
 		err := w.sender.Send(ctx, item.Topic, item.Payload)
 		if err == nil {
-			if !eagerAcknowledged {
-				if completeErr := w.store.CompleteOutbox(ctx, w.owner, item.ID, w.clock.Now()); completeErr != nil {
-					joined = errors.Join(joined, completeErr)
-					continue
-				}
+			if completeErr := w.store.CompleteOutbox(ctx, w.owner, item.ID, w.clock.Now()); completeErr != nil {
+				joined = errors.Join(joined, completeErr)
+				continue
 			}
 			processed++
 			continue
