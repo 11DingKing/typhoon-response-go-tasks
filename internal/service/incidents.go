@@ -53,15 +53,16 @@ func (a *App) AssignIncident(ctx context.Context, session identity.Session, id, 
 	if err != nil {
 		return sqlite.IncidentRecord{}, err
 	}
-	if err := a.store.CommitIncidentAssignment(ctx, value, assignee, a.Now()); err != nil {
-		return sqlite.IncidentRecord{}, err
-	}
+	now := a.Now()
 	err = a.store.WithTx(ctx, func(tx *sqlite.Tx) error {
+		if err := tx.UpdateIncidentState(ctx, value.TenantID, id, "reported", "assigned", assignee, value.Version, now); err != nil {
+			return err
+		}
 		return tx.AppendAudit(ctx, event)
 	})
 	if err != nil {
-		return sqlite.IncidentRecord{}, err
+		return sqlite.IncidentRecord{}, fmt.Errorf("assign incident: %w", err)
 	}
-	value.Status, value.AssigneeID, value.Version, value.UpdatedAt = "assigned", assignee, value.Version+1, a.Now()
+	value.Status, value.AssigneeID, value.Version, value.UpdatedAt = "assigned", assignee, value.Version+1, now
 	return value, nil
 }
