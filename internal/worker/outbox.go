@@ -54,7 +54,15 @@ func (w *Outbox) RunOnce(ctx context.Context) (int, error) {
 		}
 		err := w.sender.Send(ctx, item.Topic, item.Payload)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			if releaseErr := w.store.ReleaseCancelledOutbox(ctx, w.owner, item.ID, w.clock.Now()); releaseErr != nil {
+			// The delivery was cancelled, but we must still release the lease so another
+			// worker can pick up the (often urgent) notification without waiting for the
+			// full lease TTL to expire. The caller's ctx is already cancelled and would
+			// abort the release write, so use a fresh bounded context. This path only
+			// clears ownership; it must not consume a retry attempt.
+			releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			releaseErr := w.store.ReleaseCancelledOutbox(releaseCtx, w.owner, item.ID, w.clock.Now())
+			releaseCancel()
+			if releaseErr != nil {
 				joined = errors.Join(joined, releaseErr)
 			}
 			return processed, errors.Join(joined, err)
