@@ -60,10 +60,10 @@ func (a *App) PublishAlert(ctx context.Context, session identity.Session, id, re
 		return alert.Alert{}, err
 	}
 	payload, _ := json.Marshal(map[string]any{"alert_id": value.ID, "status": value.Status, "region": value.RegionCode})
-	if err := a.store.CommitAlertState(ctx, value, before); err != nil {
-		return alert.Alert{}, fmt.Errorf("publish alert state: %w", err)
-	}
 	err = a.store.WithTx(ctx, func(tx *sqlite.Tx) error {
+		if err := tx.UpdateAlert(ctx, value, before); err != nil {
+			return err
+		}
 		if err := tx.AppendAudit(ctx, event); err != nil {
 			return err
 		}
