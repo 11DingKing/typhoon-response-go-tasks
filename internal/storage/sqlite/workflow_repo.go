@@ -165,11 +165,3 @@ func nullString(value string) any {
 	return value
 }
 
-func (s *Store) CommitCapacityReservation(ctx context.Context, tenantID, shelterID string, people int) error {
-	return s.WithTx(ctx, func(tx *Tx) error {
-		if err := tx.ReserveCapacity(ctx, tenantID, shelterID, people); err != nil {
-			return err
-		}
-		return nil
-	})
-}

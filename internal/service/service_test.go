@@ -126,3 +126,39 @@ func TestShelterCapacityAndIncidentWorkflow(t *testing.T) {
 		t.Fatalf("incident: %s", assigned.Status)
 	}
 }
+
+func TestDuplicateTransferGroupDoesNotConsumeCapacity(t *testing.T) {
+	app, _, session := testApp(t)
+	ctx := context.Background()
+	shelterValue, err := app.CreateShelter(ctx, session, "Harbor school", "CN-45", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.OpenShelter(ctx, session, shelterValue.ID); err != nil {
+		t.Fatal(err)
+	}
+	responseValue, err := app.CreateResponse(ctx, session, "Response", "CN-45", app.Now().Add(8*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.ReserveShelter(ctx, session, shelterValue.ID, responseValue.ID, "village-a", 7, "req-1"); err != nil {
+		t.Fatal(err)
+	}
+	// Re-applying for the same transfer group must fail. With ample capacity it
+	// reaches the UNIQUE(response_id, group_name) constraint rather than the
+	// capacity guard, which is the path that previously leaked reserved seats.
+	if _, err := app.ReserveShelter(ctx, session, shelterValue.ID, responseValue.ID, "village-a", 7, "req-2"); err == nil {
+		t.Fatal("duplicate group accepted")
+	}
+	capacity, reserved, _, _, err := app.store.ShelterCapacity(ctx, session.TenantID, shelterValue.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reserved != 7 {
+		t.Fatalf("capacity leaked by duplicate reservation: reserved=%d/%d", reserved, capacity)
+	}
+	// A real distinct transfer group must still be able to claim the remaining seats.
+	if _, err := app.ReserveShelter(ctx, session, shelterValue.ID, responseValue.ID, "village-b", 13, "req-3"); err != nil {
+		t.Fatalf("subsequent reservation: %v", err)
+	}
+}

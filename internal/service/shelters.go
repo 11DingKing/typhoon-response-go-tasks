@@ -69,10 +69,13 @@ func (a *App) ReserveShelter(ctx context.Context, session identity.Session, shel
 	if err != nil {
 		return sqlite.ReservationRecord{}, err
 	}
-	if err := a.store.CommitCapacityReservation(ctx, session.TenantID, shelterID, people); err != nil {
-		return sqlite.ReservationRecord{}, err
-	}
+	// Reserve capacity and persist the reservation in a single transaction so that
+	// a duplicate transfer group (UNIQUE constraint failure on reservations) rolls
+	// back the capacity decrement instead of leaking it.
 	err = a.store.WithTx(ctx, func(tx *sqlite.Tx) error {
+		if err := tx.ReserveCapacity(ctx, session.TenantID, shelterID, people); err != nil {
+			return err
+		}
 		if err := tx.InsertReservation(ctx, value); err != nil {
 			return err
 		}
