@@ -54,9 +54,7 @@ func (a *App) ApproveDispatch(ctx context.Context, session identity.Session, id,
 	if err != nil {
 		return sqlite.DispatchRecord{}, err
 	}
-	if err := a.store.PublishOutbox(ctx, sqlite.OutboxRecord{ID: messageID, TenantID: value.TenantID, Topic: "dispatch.approved", AggregateID: id, Payload: fmt.Sprintf(`{"dispatch_id":%q}`, id), AvailableAt: a.Now(), CreatedAt: a.Now()}); err != nil {
-		return sqlite.DispatchRecord{}, err
-	}
+	message := sqlite.OutboxRecord{ID: messageID, TenantID: value.TenantID, Topic: "dispatch.approved", AggregateID: id, Payload: fmt.Sprintf(`{"dispatch_id":%q}`, id), AvailableAt: a.Now(), CreatedAt: a.Now()}
 	err = a.store.WithTx(ctx, func(tx *sqlite.Tx) error {
 		result, err := tx.ExecContext(ctx, `UPDATE dispatches SET status='approved',version=version+1,updated_at=? WHERE id=? AND tenant_id=? AND status='requested' AND version=?`, a.Now().Format("2006-01-02T15:04:05.999999999Z07:00"), id, value.TenantID, value.Version)
 		if err != nil {
@@ -66,7 +64,10 @@ func (a *App) ApproveDispatch(ctx context.Context, session identity.Session, id,
 		if count != 1 {
 			return common.ErrConflict
 		}
-		return tx.AppendAudit(ctx, event)
+		if err := tx.AppendAudit(ctx, event); err != nil {
+			return err
+		}
+		return tx.Enqueue(ctx, message)
 	})
 	if err != nil {
 		return sqlite.DispatchRecord{}, fmt.Errorf("approve dispatch: %w", err)
